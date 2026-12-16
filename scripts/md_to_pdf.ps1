@@ -2,7 +2,8 @@
     [Parameter(Mandatory=$true)][string]$InputDir,
     [string]$OutputDir = "",
     [string]$TempHtmlDir = "",
-    [string]$Filter = "*.md"
+    [string]$Filter = "*.md",
+    [switch]$Spacious
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,16 +37,14 @@ function Convert-LatexToHtml([string]$tex) {
     $s = $s -replace "\\\\", "<br/>"
     $s = [regex]::Replace($s, "\\xrightarrow\{([^}]+)\}", { param($m) " &mdash;<sup>" + $m.Groups[1].Value + "</sup>&rarr; " })
 
-    for ($i = 0; $i -lt 3; $i++) {
-        $s = [regex]::Replace($s, "\\mathbf\{([^{}]*)\}", { param($m) "<b>" + $m.Groups[1].Value + "</b>" })
-        $s = [regex]::Replace($s, "\\(?:text|mathrm)\{([^{}]*)\}", { param($m) $m.Groups[1].Value })
-    }
-
+    $s = $s -replace "\^\{\\circ\}\s*\\text\{C\}", "&deg;C"
     $s = $s -replace "\^\{\\circ\}\s*C", "&deg;C"
+    $s = $s -replace "\^\\circ\s*\\text\{C\}", "&deg;C"
     $s = $s -replace "\^\\circ\s*C", "&deg;C"
     $s = $s -replace "\^\{\\circ\}", "&deg;"
     $s = $s -replace "\^\\circ(?![A-Za-z])", "&deg;"
 
+    # Replace Greek letters & math operators BEFORE stripping \text{} so \mu\text{m} -> &mu;\text{m} -> &mu;m (never \mum!)
     $pairs = @(
         @("\\implies(?![A-Za-z])", "&rArr;"),
         @("\\rightarrow(?![A-Za-z])", "&rarr;"),
@@ -92,6 +91,11 @@ function Convert-LatexToHtml([string]$tex) {
         $s = [regex]::Replace($s, $p[0], $p[1])
     }
 
+    for ($i = 0; $i -lt 3; $i++) {
+        $s = [regex]::Replace($s, "\\mathbf\{([^{}]*)\}", { param($m) "<b>" + $m.Groups[1].Value + "</b>" })
+        $s = [regex]::Replace($s, "\\(?:text|mathrm)\{([^{}]*)\}", { param($m) $m.Groups[1].Value })
+    }
+
     $s = [regex]::Replace($s, "_\{([^{}]+)\}", { param($m) "<sub>" + $m.Groups[1].Value + "</sub>" })
     $s = [regex]::Replace($s, "\^\{([^{}]+)\}", { param($m) "<sup>" + $m.Groups[1].Value + "</sup>" })
     $s = [regex]::Replace($s, "_([A-Za-z0-9\u4e00-\u9fa5])", { param($m) "<sub>" + $m.Groups[1].Value + "</sub>" })
@@ -108,7 +112,9 @@ function Convert-LatexToHtml([string]$tex) {
     $s = $s -replace "\\left(?![A-Za-z])", ""
     $s = $s -replace "\\right(?![A-Za-z])", ""
     $s = $s -replace "\\qquad(?![A-Za-z])", "&emsp;"
-    $s = $s -replace "\\[,;:]", " "
+    $s = $s -replace "\\quad(?![A-Za-z])", "&ensp;"
+    $s = $s -replace "\\[,;:! ]", " "
+    $s = $s -replace "\\%", "%"
     $s = $s.Replace("{", "").Replace("}", "")
     return $s
 }
@@ -250,7 +256,8 @@ function Convert-MarkdownToHtml([string]$mdText, [string]$docTitle, [string]$bas
             $headingId++
             $idAttr = "h$headingId"
             $extraClass = ""
-            if ($hText -match '【下卷】|第一篇|第二篇|第三篇|第四篇|第五篇' -and $headingId -gt 3) {
+            $pageBreakPat = if ($Spacious) { '【下卷】|第一篇|第二篇|第三篇|第四篇|第五篇' } else { '【下卷】' }
+            if ($hText -match $pageBreakPat -and $headingId -gt 3) {
                 $extraClass = ' class="page-break"'
             }
             if ($lvl -le 2 -and $headingId -gt 1) {
@@ -300,7 +307,8 @@ function Convert-MarkdownToHtml([string]$mdText, [string]$docTitle, [string]$bas
         $tocHtml = '<div class="toc-box"><div class="toc-title">目 录 导 航</div><ul class="toc-list">' + ($toc -join "`n") + '</ul></div>'
     }
 
-    $css = @"
+    if ($Spacious) {
+        $css = @"
 @page { size: A4; margin: 16mm 14mm 17mm 14mm; }
 * { box-sizing: border-box; }
 body { font-family: "Microsoft YaHei", "PingFang SC", "SimHei", sans-serif; font-size: 9.8pt; line-height: 1.62; color: #1e293b; margin: 0; padding: 0; }
@@ -347,6 +355,55 @@ img.inline-img { max-width: 92%; height: auto; vertical-align: middle; margin: 4
 .toc-list li.toc-l2 { padding-left: 16px; color: #334155; }
 .toc-list a { color: inherit; text-decoration: none; }
 "@
+    } else {
+        $css = @"
+@page { size: A4; margin: 11mm 11mm 12mm 11mm; }
+* { box-sizing: border-box; }
+body { font-family: "Microsoft YaHei", "PingFang SC", "SimHei", sans-serif; font-size: 8.8pt; line-height: 1.42; color: #1e293b; margin: 0; padding: 0; }
+h1 { font-size: 14pt; color: #0f172a; border-bottom: 2px solid #1d4ed8; padding-bottom: 3px; margin: 10px 0 6px 0; page-break-after: avoid; break-after: avoid; }
+h1.page-break, h2.page-break { page-break-before: always; break-before: page; }
+h2 { font-size: 11pt; color: #1e3a8a; background: #eff6ff; border-left: 4px solid #2563eb; padding: 3px 8px; margin: 10px 0 5px 0; border-radius: 0 3px 3px 0; page-break-after: avoid; break-after: avoid; }
+h3 { font-size: 9.8pt; color: #0f766e; border-bottom: 1px dashed #99f6e4; padding-bottom: 2px; margin: 7px 0 3px 0; page-break-after: avoid; break-after: avoid; }
+h4 { font-size: 9.2pt; color: #334155; margin: 5px 0 2px 0; page-break-after: avoid; break-after: avoid; }
+h5 { font-size: 8.8pt; color: #475569; margin: 4px 0 2px 0; }
+p { margin: 2px 0 3.5px 0; text-align: justify; }
+p.opt { margin: 1px 0 1px 16px; text-align: left; }
+ul, ol { margin: 2px 0 4px 0; padding-left: 18px; }
+li { margin: 1.5px 0; }
+li.sub-li { margin-left: 14px; list-style-type: circle; color: #334155; }
+strong { color: #0f172a; }
+code { font-family: "Consolas", "Microsoft YaHei", monospace; background: #f1f5f9; color: #b91c1c; padding: 0.5px 3px; border-radius: 2px; font-size: 8.2pt; }
+blockquote { margin: 4px 0; padding: 4px 9px; background: #f8fafc; border-left: 3.5px solid #3b82f6; border-radius: 0 4px 4px 0; color: #334155; font-size: 8.4pt; break-inside: avoid; }
+blockquote p { margin: 1.5px 0; }
+hr { border: none; border-top: 1px solid #cbd5e1; margin: 6px 0; }
+.tbl-wrap { margin: 4px 0 6px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 8pt; line-height: 1.32; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; page-break-inside: avoid; }
+th { background: #1e3a8a; color: #ffffff; font-weight: 600; text-align: left; padding: 3.5px 5px; border: 1px solid #1e40af; }
+td { padding: 3px 5px; border: 1px solid #cbd5e1; vertical-align: top; }
+tbody tr:nth-child(even) { background: #f8fafc; }
+pre.diagram { font-family: "Consolas", "NSimSun", "SimSun", monospace; font-size: 7.8pt; line-height: 1.22; background: #fafafa; border: 1px solid #94a3b8; border-radius: 4px; padding: 5px 7px; margin: 4px 0 6px 0; white-space: pre; overflow-x: hidden; break-inside: avoid; page-break-inside: avoid; color: #0f172a; }
+figure.fig-box { margin: 5px auto; padding: 4px 6px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; text-align: center; break-inside: avoid; page-break-inside: avoid; }
+figure.fig-box img { max-width: 68%; max-height: 68mm; height: auto; display: block; margin: 0 auto; }
+figure.fig-box figcaption { margin-top: 3px; font-size: 7.8pt; color: #475569; font-weight: 600; }
+img.inline-img { max-width: 66%; max-height: 65mm; height: auto; vertical-align: middle; margin: 3px 0; }
+.math { font-family: "Cambria Math", "Times New Roman", "Microsoft YaHei", serif; color: #0f172a; }
+.math-block { font-family: "Cambria Math", "Times New Roman", "Microsoft YaHei", serif; text-align: center; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 3px; padding: 3.5px 8px; margin: 4px 0; font-size: 9.4pt; break-inside: avoid; }
+.frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: 0.85em; margin: 0 2px; }
+.frac .num { border-bottom: 1px solid #0f172a; padding: 0 2px; line-height: 1.12; }
+.frac .den { padding: 0 2px; line-height: 1.12; }
+.sqrt { border-top: 1px solid #0f172a; padding: 0 2px; }
+.overline { text-decoration: overline; }
+.toc-box { background: #f8fafc; border: 1px solid #cbd5e1; border-top: 2.5px solid #1d4ed8; border-radius: 4px; padding: 6px 10px; margin: 6px 0 8px 0; }
+.toc-title { font-size: 10pt; font-weight: 700; color: #1e3a8a; margin-bottom: 4px; text-align: center; letter-spacing: 2px; }
+.toc-list { list-style: none; padding-left: 0; margin: 0; columns: 2; column-gap: 14px; }
+.toc-list li { margin: 1.5px 0; font-size: 8.1pt; break-inside: avoid; }
+.toc-list li.toc-l1 { font-weight: 700; color: #0f172a; margin-top: 3px; }
+.toc-list li.toc-l2 { padding-left: 10px; color: #334155; }
+.toc-list a { color: inherit; text-decoration: none; }
+"@
+    }
 
     $bodyStr = $body.ToString()
     if ($tocHtml.Length -gt 0) {
